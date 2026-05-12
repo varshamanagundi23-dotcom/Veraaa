@@ -4,6 +4,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { generateOutfits } from '@/lib/recommendations';
 import { Heart, RefreshCw, Bookmark, Check, X, Sparkles } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
+import CollageGrid from '@/components/CollageGrid'; // New component for collage layout
 
 /* ---------- Spring physics ---------- */
 type Spring = { x: number; y: number; vx: number; vy: number };
@@ -196,95 +197,8 @@ export default function OutfitsPage() {
         </button>
       </div>
 
-      {/* Counter */}
-      <div className="flex items-center justify-between mb-5 px-1">
-        <span className="font-body text-[10px] uppercase tracking-[0.3em] text-muted-foreground">
-          {allDone ? 'Atelier complete' : `${activeIndex + 1} of ${outfits.length}`}
-        </span>
-        <div className="flex gap-1">
-          {outfits.map((_, i) => (
-            <span
-              key={i}
-              className={`h-0.5 rounded-full transition-all duration-500 ${
-                i < activeIndex
-                  ? 'w-2 gold-accent-gradient opacity-70'
-                  : i === activeIndex
-                  ? 'w-7 bg-foreground'
-                  : 'w-2 bg-border'
-              }`}
-            />
-          ))}
-        </div>
-      </div>
-
-      {/* Card stack */}
-      <div className="relative h-[470px]">
-        {allDone ? (
-          <div className="absolute inset-0 flex flex-col items-center justify-center text-center bg-cream rounded-3xl border border-border/40 shadow-arch animate-fade-in">
-            <div className="w-16 h-16 rounded-full gold-accent-gradient flex items-center justify-center mb-4 shadow-gold">
-              <Check size={22} className="text-cream" strokeWidth={2} />
-            </div>
-            <h3 className="font-display text-2xl italic font-light text-foreground mb-1">All looks reviewed</h3>
-            <p className="font-body text-xs text-muted-foreground mb-5 uppercase tracking-[0.2em]">Saved {savedIds.size} · Liked {likedIds.size}</p>
-            <button
-              onClick={reset}
-              className="px-7 py-2.5 rounded-full bg-foreground text-cream font-body text-xs uppercase tracking-[0.3em] hover:bg-taupe transition-colors shadow-soft"
-            >
-              Curate again
-            </button>
-          </div>
-        ) : (
-          outfits.slice(activeIndex, activeIndex + 3).map((outfit, stackIdx) => {
-            const realIdx = activeIndex + stackIdx;
-            const isTop = stackIdx === 0;
-            const rotate = isTop ? drag.x * 0.06 : 0;
-            const exitX = exitDir === 'right' ? 720 : exitDir === 'left' ? -720 : 0;
-            const exitY = exitDir === 'up' ? -820 : 0;
-            const exitRot = exitDir === 'right' ? 24 : exitDir === 'left' ? -24 : 0;
-            const tx = isTop ? (exitDir ? exitX : drag.x) : 0;
-            const ty = isTop ? (exitDir ? exitY : drag.y * 0.45) : 0;
-            const rot = isTop ? (exitDir ? exitRot : rotate) : 0;
-            // Underneath cards "rise" as top card moves
-            const releaseProgress = isTop ? 0 : Math.min(1, (Math.abs(drag.x) + Math.abs(drag.y) * 0.6) / 220);
-            const baseScale = 1 - stackIdx * 0.045;
-            const scale = baseScale + releaseProgress * 0.045;
-            const baseTranslateY = stackIdx * 14;
-            const translateY = baseTranslateY - releaseProgress * 14;
-            const opacity = stackIdx === 2 ? 0.45 : 1;
-
-            return (
-              <div
-                key={realIdx}
-                onPointerDown={isTop ? onPointerDown : undefined}
-                onPointerMove={isTop ? onPointerMove : undefined}
-                onPointerUp={isTop ? onPointerUp : undefined}
-                onPointerCancel={isTop ? onPointerUp : undefined}
-                className="absolute inset-0 will-change-transform"
-                style={{
-                  transform: `translate3d(${tx}px, ${ty + translateY}px, 0) rotate(${rot}deg) scale(${scale})`,
-                  transition: drag.active && isTop
-                    ? 'none'
-                    : exitDir && isTop
-                    ? 'transform 0.42s cubic-bezier(0.32, 0.72, 0.24, 1.02), opacity 0.32s'
-                    : 'transform 0.55s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.4s',
-                  zIndex: 10 - stackIdx,
-                  opacity,
-                  touchAction: 'none',
-                  cursor: isTop ? (drag.active ? 'grabbing' : 'grab') : 'default',
-                }}
-              >
-                <OutfitCard
-                  items={outfit}
-                  saved={savedIds.has(realIdx)}
-                  liked={likedIds.has(realIdx)}
-                  dragRatio={isTop ? dragRatio : 0}
-                  liftRatio={isTop ? liftRatio : 0}
-                />
-              </div>
-            );
-          })
-        )}
-      </div>
+      {/* Collage Grid */}
+      <CollageGrid outfits={outfits.slice(0, 3)} onSave={handleSave} onLike={handleLike} />
 
       {/* Action bar — gold-accented save & wear */}
       {!allDone && (

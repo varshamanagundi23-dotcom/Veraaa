@@ -5,6 +5,7 @@ import { Plus, Upload, X, Search, BarChart3 } from 'lucide-react';
 import CategoryTabs from '@/components/wardrobe/CategoryTabs';
 import ShelfCarousel from '@/components/wardrobe/ShelfCarousel';
 import ItemDrawer from '@/components/wardrobe/ItemDrawer';
+import { useDropzone } from 'react-dropzone';
 
 const DEFAULT_SECTIONS = ['Tops', 'Bottoms', 'Dresses', 'Traditional', 'Shoes', 'Accessories'];
 
@@ -29,8 +30,11 @@ export default function WardrobePage() {
   const [uploadColor, setUploadColor] = useState('neutral');
   const [showColorPicker, setShowColorPicker] = useState(false);
   const [pendingFile, setPendingFile] = useState<{ section: string; dataUrl: string; name: string } | null>(null);
+  const [pendingFiles, setPendingFiles] = useState<Array<{ dataUrl: string; name: string }>>([]);
   const [selectedItem, setSelectedItem] = useState<WardrobeItem | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const dropzoneRef = useRef<HTMLDivElement>(null);
+  const [uploading, setUploading] = useState(false);
 
   const counts = useMemo(() => {
     const c: Record<string, number> = {};
@@ -82,6 +86,24 @@ export default function WardrobePage() {
     setPendingFile(null);
   };
 
+  const confirmUploads = () => {
+    setUploading(true);
+    pendingFiles.forEach((file, idx) => {
+      const newItem: WardrobeItem = {
+        id: Date.now().toString() + idx,
+        type: activeSection,
+        image: file.dataUrl,
+        color: 'neutral',
+        wornCount: 0,
+        name: file.name,
+      };
+      storage.addWardrobeItem(email, newItem);
+    });
+    setWardrobe(storage.getWardrobe(email));
+    setPendingFiles([]);
+    setUploading(false);
+  };
+
   const handleDelete = (id: string) => {
     storage.removeWardrobeItem(email, id);
     setWardrobe(storage.getWardrobe(email));
@@ -106,9 +128,67 @@ export default function WardrobePage() {
   const leastWorn = wardrobe.length > 0 ? [...wardrobe].sort((a, b) => a.wornCount - b.wornCount)[0] : null;
   const showSearch = sectionItems(activeSection).length > 3;
 
+  const onDrop = (acceptedFiles: File[]) => {
+    const newFiles = acceptedFiles.map(file => {
+      const reader = new FileReader();
+      const dataUrlPromise = new Promise<string>((resolve) => {
+        reader.onload = () => resolve(reader.result as string);
+        reader.readAsDataURL(file);
+      });
+      return dataUrlPromise.then(dataUrl => ({
+        dataUrl,
+        name: file.name.replace(/\.[^.]+$/, ''),
+      }));
+    });
+
+    Promise.all(newFiles).then(files => {
+      setPendingFiles(prev => [...prev, ...files]);
+    });
+  };
+
+  const { getRootProps, getInputProps } = useDropzone({
+    onDrop,
+    accept: 'image/*',
+    multiple: true,
+  });
+
   return (
     <div className="px-4 py-6 max-w-lg mx-auto animate-fade-in pb-12">
       <input type="file" ref={fileInputRef} accept="image/*" className="hidden" />
+      <div {...getRootProps()} className="border-dashed border-2 border-gray-300 p-4 rounded-lg text-center">
+        <input {...getInputProps()} />
+        <p className="text-muted-foreground">Drag and drop images here, or click to select files</p>
+      </div>
+
+      {pendingFiles.length > 0 && (
+        <div className="mt-4">
+          <h3 className="font-display text-lg italic text-foreground mb-2">Preview</h3>
+          <div className="grid grid-cols-2 gap-4">
+            {pendingFiles.map((file, idx) => (
+              <div key={idx} className="relative">
+                <img
+                  src={file.dataUrl}
+                  alt={file.name}
+                  className="w-full h-32 object-cover rounded-md border border-border/50"
+                />
+                <button
+                  onClick={() => setPendingFiles(pendingFiles.filter((_, i) => i !== idx))}
+                  className="absolute top-1 right-1 bg-red-500 text-white rounded-full p-1"
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            ))}
+          </div>
+          <button
+            onClick={confirmUploads}
+            disabled={uploading}
+            className="mt-4 px-4 py-2 bg-foreground text-cream rounded-md hover:bg-taupe transition"
+          >
+            {uploading ? 'Uploading...' : 'Upload All'}
+          </button>
+        </div>
+      )}
 
       {/* Editorial header */}
       <div className="text-center mb-2">
