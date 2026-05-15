@@ -2,9 +2,11 @@ import { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { storage, type WardrobeItem } from '@/lib/storage';
 import { useAuth } from '@/contexts/AuthContext';
 import { generateOutfits } from '@/lib/recommendations';
+import { fetchRecommendationOutfits, submitRecommendationFeedback } from '@/lib/api';
 import { Heart, RefreshCw, Bookmark, Check, X, Sparkles } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
-import CollageGrid from '@/components/CollageGrid'; // New component for collage layout
+import CollageGrid from '@/components/CollageGrid';
+import { CollageSkeleton, LoadingMessage, PersonalizationBadge } from '@/components/LoadingStates';
 
 /* ---------- Spring physics ---------- */
 type Spring = { x: number; y: number; vx: number; vy: number };
@@ -20,6 +22,11 @@ export default function OutfitsPage() {
   const [exitDir, setExitDir] = useState<null | 'left' | 'right' | 'up'>(null);
   const [savedIds, setSavedIds] = useState<Set<number>>(new Set());
   const [likedIds, setLikedIds] = useState<Set<number>>(new Set());
+  const [apiOutfits, setApiOutfits] = useState<WardrobeItem[][] | null>(null);
+  const [apiLoading, setApiLoading] = useState(false);
+  const [apiError, setApiError] = useState<string | null>(null);
+  const [personalizationLevel, setPersonalizationLevel] = useState<string | null>(null);
+  const [personalizationConfidence, setPersonalizationConfidence] = useState(0);
   const startRef = useRef<{ x: number; y: number; t: number } | null>(null);
   const lastMoveRef = useRef<{ x: number; y: number; t: number } | null>(null);
   const springRef = useRef<Spring>({ x: 0, y: 0, vx: 0, vy: 0 });
@@ -29,10 +36,44 @@ export default function OutfitsPage() {
   const prefs = storage.getPreferences(email);
   const weather = { temp: 24, condition: 'Clear' };
 
+  useEffect(() => {
+    if (!email || wardrobe.length === 0) {
+      setApiOutfits(null);
+      setApiError(null);
+      return;
+    }
+
+    let cancelled = false;
+    setApiLoading(true);
+    setApiError(null);
+
+    fetchRecommendationOutfits(email, 6, undefined, weather.temp, weather.condition)
+      .then(recs => {
+        if (cancelled) return;
+        setApiOutfits(recs.map(rec => rec.items));
+        if (recs.length > 0) {
+          const firstRec = recs[0] as any;
+          if (firstRec.personalization_level) {
+            setPersonalizationLevel(firstRec.personalization_level);
+            setPersonalizationConfidence(firstRec.personalization_confidence ?? 0.65);
+          }
+        }
+      })
+      .catch(err => {
+        if (cancelled) return;
+        setApiError(err?.message ?? 'Unable to load AI recommendations');
+        setApiOutfits(null);
+      })
+      .finally(() => {
+        if (!cancelled) setApiLoading(false);
+      });
+
+    return () => { cancelled = true; };
+  }, [email, wardrobe.length, weather.temp, weather.condition, refresh]);
+
   const outfits = useMemo(
-    () => generateOutfits(wardrobe, weather, prefs, undefined, 6),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [wardrobe, prefs, refresh]
+    () => apiOutfits ?? generateOutfits(wardrobe, weather, prefs, undefined, 6),
+    [apiOutfits, wardrobe, prefs, weather, refresh]
   );
 
   /* ---------- Spring animation loop (used after release if not exiting) ---------- */
@@ -69,23 +110,36 @@ export default function OutfitsPage() {
 
   useEffect(() => () => cancelSpring(), []);
 
-  const handleSave = (items: WardrobeItem[], idx: number) => {
+  const buildOutfitId = (items: WardrobeItem[], idx: number) =>
+    items.map(item => item.id).join('|') || `local_${idx}`;
+
+  const handleSave = async (items: WardrobeItem[], idx: number) => {
     storage.saveOutfit(email, {
       id: Date.now().toString(),
       items,
       date: new Date().toISOString(),
     });
     setSavedIds(prev => new Set(prev).add(idx));
+
+    if (email) {
+      submitRecommendationFeedback(email, buildOutfitId(items, idx), false, false, true).catch(() => undefined);
+    }
+
     toast({ title: 'Saved to your atelier', description: 'Find it in your saved looks.' });
   };
 
-  const handleLike = (idx: number) => {
+  const handleLike = async (idx: number) => {
     setLikedIds(prev => {
       const next = new Set(prev);
       if (next.has(idx)) next.delete(idx);
       else next.add(idx);
       return next;
     });
+
+    const outfit = outfits[idx];
+    if (email && outfit) {
+      submitRecommendationFeedback(email, buildOutfitId(outfit, idx), true, false, false).catch(() => undefined);
+    }
   };
 
   const advance = (dir: 'left' | 'right' | 'up') => {
@@ -172,6 +226,23 @@ export default function OutfitsPage() {
     );
   }
 
+  if (outfits.length === 0) {
+    return (
+      <div className="px-4 py-12 max-w-lg mx-auto text-center animate-fade-in">
+        <h2 className="font-display text-2xl italic text-foreground mb-3">Looks are still being composed</h2>
+        <p className="font-body text-sm text-muted-foreground mb-6">
+          Add a few more wardrobe pieces or refresh to help VÉRA create your next curated look.
+        </p>
+        <button
+          onClick={reset}
+          className="rounded-full bg-foreground text-background px-5 py-2 text-xs uppercase tracking-[0.25em]"
+        >
+          Refresh suggestions
+        </button>
+      </div>
+    );
+  }
+
   const allDone = activeIndex >= outfits.length;
   const dragRatio = Math.max(-1, Math.min(1, drag.x / 140));
   const liftRatio = Math.max(0, Math.min(1, -drag.y / 140));
@@ -179,26 +250,53 @@ export default function OutfitsPage() {
   return (
     <div className="relative px-4 py-6 max-w-lg mx-auto pb-10">
       {/* Editorial header */}
-      <div className="text-center mb-6">
-        <p className="font-body text-[10px] uppercase tracking-[0.4em] text-taupe mb-2 inline-flex items-center gap-2 justify-center">
-          <Sparkles size={11} className="text-gold" strokeWidth={1.5} />
-          Curated for today
-          <Sparkles size={11} className="text-gold" strokeWidth={1.5} />
-        </p>
-        <h1 className="font-display text-3xl font-light italic text-foreground">Today's looks</h1>
-        <div className="mx-auto mt-2 h-px w-14 gold-accent-gradient opacity-70" />
+      <div className="text-center mb-6 space-y-3">
+        <div>
+          <p className="font-body text-[10px] uppercase tracking-[0.4em] text-taupe mb-2 inline-flex items-center gap-2 justify-center">
+            <Sparkles size={11} className="text-gold" strokeWidth={1.5} />
+            Curated for today
+            <Sparkles size={11} className="text-gold" strokeWidth={1.5} />
+          </p>
+          <h1 className="font-display text-3xl font-light italic text-foreground">Today's looks</h1>
+          <div className="mx-auto mt-2 h-px w-14 gold-accent-gradient opacity-70" />
+        </div>
+
+        {personalizationLevel && personalizationConfidence > 0 && (
+          <div className="flex justify-center">
+            <PersonalizationBadge
+              level={personalizationLevel as any}
+              confidence={personalizationConfidence}
+            />
+          </div>
+        )}
+
         <button
           onClick={reset}
           aria-label="Refresh outfits"
-          className="mx-auto mt-3 inline-flex items-center gap-1.5 text-xs font-body text-taupe hover:text-foreground transition-colors uppercase tracking-[0.25em]"
+          className="mx-auto mt-1 inline-flex items-center gap-1.5 text-xs font-body text-taupe hover:text-foreground transition-colors uppercase tracking-[0.25em]"
         >
           <RefreshCw size={12} strokeWidth={1.5} />
           Refresh
         </button>
       </div>
 
-      {/* Collage Grid */}
-      <CollageGrid outfits={outfits.slice(0, 3)} onSave={handleSave} onLike={handleLike} />
+      {apiLoading ? (
+        <div className="space-y-4">
+          <CollageSkeleton count={3} />
+          <LoadingMessage message="VÉRA is personalizing your looks based on your style" />
+        </div>
+      ) : (
+        <>
+          <CollageGrid outfits={outfits.slice(0, 3)} onSave={handleSave} onLike={handleLike} />
+          {/* Debug panel: shows API diagnostic flags to help trace fallback display */}
+          
+          {apiError && (
+            <p className="mt-4 text-center text-[11px] text-rose-500">
+              AI personalization is temporarily unavailable. Showing your wardrobe's best looks.
+            </p>
+          )}
+        </>
+      )}
 
       {/* Action bar — gold-accented save & wear */}
       {!allDone && (
